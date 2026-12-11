@@ -179,6 +179,7 @@ def main(
         timeframe_start: str | None = None,
         timeframe_end: str | None = None,
         y_lim: int | None = None,
+        price_per_kwh: float | None = None,
         dark_theme=False,
 ):
     if timeframe_start:
@@ -205,8 +206,6 @@ def main(
         df = df[df["Date/time UTC"] <= timeframe_end]
 
     ts = df.set_index("Date/time UTC")
-    # Put the data into buckets. Sum the values in each bucket.
-    ts = ts.resample(sample_rate).sum()
 
     # Returned energy should be negative
     ts["Returned energy Wh (A)"] = -ts["Returned energy Wh (A)"]
@@ -219,6 +218,15 @@ def main(
     ts["Total Returned energy Wh"] = ts["Returned energy Wh (A)"] + ts["Returned energy Wh (B)"] + ts[
         "Returned energy Wh (C)"]
     ts["Net energy Wh"] = ts["Total Active energy Wh"] + ts["Total Returned energy Wh"]
+    if price_per_kwh:
+        # Price based on net energy.
+        # Negative energy is "wasted", as we don't get paid for it. Therefore, assume any negative energy is 0.
+        ts["Costs EUR"] = ts["Net energy Wh"].clip(lower=0) / 1000 * price_per_kwh
+
+
+    # Put the data into buckets. Sum the values in each bucket.
+    ts = ts.resample(sample_rate).sum()
+
 
     # Plot the data
     if dark_theme:
@@ -232,7 +240,7 @@ def main(
         ylabel="Energy Wh",
         figsize=(20, 10),
         grid=True,
-        style=["-", "-", "--", "-.", "-", ":", "--", "-."],
+        style=["-", "-", "-", "-.", "-", ":", "--", "-."],
         drawstyle="steps-post",
         # TODO: ylim start from 0 probably doesn't work with returned energy
         ylim=(None, y_lim) if y_lim else None,
@@ -240,6 +248,27 @@ def main(
             COLORS[0], COLORS[3], COLORS[6],
         ]
     )
+    ax.grid(axis="y", visible=True, color="yellow", linestyle="--", linewidth=0.5)
+    if "Costs EUR" in ts:
+        # as bar chart on the right y-axis
+        ax2 = ax.twinx()
+        ts.plot.bar(
+            y="Costs EUR",
+            title="Costs in EUR",
+            xlabel="Date/time UTC",
+            ylabel="Costs EUR",
+            figsize=(20, 10),
+            alpha=0.7,
+            ax=ax2,
+            # drawstyle="steps-post",
+            color="#1231b8",
+            linewidth=4,
+        )
+        ax2.grid(axis="y", visible=True, color="blue", linestyle="--", linewidth=0.5)
+        # ax should start at 0
+        ax2.set_ylim(0, ts["Costs EUR"].max() * 1.1)
+        ax2.legend(loc="lower right")
+
     if plot_phases:
         active_columns = [
             "Active energy Wh (A)", "Active energy Wh (B)", "Active energy Wh (C)",
@@ -248,7 +277,10 @@ def main(
                 active_columns,
                 COLORS[:3],
         )):
+            # if i < 2:
+            #     continue
             y0 = ts[active_columns[:i]].sum(axis=1)
+            # y0 = 0
             ax.fill_between(
                 ts.index,
                 y0,
@@ -333,6 +365,7 @@ if __name__ == "__main__":
     args.add_argument("--to", type=str, help="Plot the graph ending at this datetime")
     args.add_argument("--y-lim", type=int, help="Limit the y-axis to this value")
     args.add_argument("--dark-theme", action="store_true", help="Use a dark theme for the plot")
+    args.add_argument("--price-per-kwh", type=float, help="Price per kWh in EUR")
     args.add_argument("-v", "--verbose", action="count", default=0, help="Verbosity level. Repeat for more verbosity")
     args = args.parse_args()
 
@@ -358,5 +391,6 @@ if __name__ == "__main__":
             getattr(args, "from"),
             args.to,
             args.y_lim,
+            args.price_per_kwh,
             args.dark_theme,
         )
